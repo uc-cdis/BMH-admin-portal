@@ -157,6 +157,9 @@ class BmhAdminPortalBackendStack(Stack):
             destination_bucket=brh_workspace_assets_bucket,
             destination_key_prefix="artifacts",
             server_side_encryption=s3_deployment.ServerSideEncryption.AES_256,
+            # The build dir contains a ~43 MB awswrangler layer zip. The default
+            # 128 MB handler runs out of memory (Runtime.OutOfMemory) copying it.
+            memory_limit=1024,
         )
         ssm.StringParameter(
             self,
