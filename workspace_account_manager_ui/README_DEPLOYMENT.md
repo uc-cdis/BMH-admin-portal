@@ -16,7 +16,7 @@ You also need:
 * **A validated ACM certificate in `us-east-1`** for the portal's domain name. The stack does not create or validate it. Request it in ACM, complete the DNS validation, and keep its ARN for the script.
 * A way to create a DNS record for the portal's domain name pointing at the CloudFront distribution, which you do by hand after the stack is created.
 * Node.js 24 (see `.nvmrc`) and npm, with outbound internet access during the build (the Geist font is downloaded from Google Fonts).
-* A Fence client whose redirect URI is `https://<domain>/login/callback`, and the Arborist resources described in the [frontend docs](../docs/frontend/developer-frontend.md#authorization-arborist). Fence and Arborist must allow CORS from the portal's origin.
+* A Fence client whose redirect URL is `https://<domain>/login/callback` (**no trailing slash**) and whose grant types are `authorization_code refresh_token`, not `client_credentials` (see [Registering the Fence client](../docs/frontend/developer-frontend.md#registering-the-fence-client)), and the Arborist resources described in the [frontend docs](../docs/frontend/developer-frontend.md#authorization-arborist). Fence and Arborist must allow CORS from the portal's origin.
 
 ## Launching the CloudFormation template
 
@@ -76,9 +76,9 @@ The application expects certain environment variables to be present during the b
 **Required**
 
 * NEXT_PUBLIC_OIDC_AUTH_URI: E.g. https://fence.planx-pla.net/user/oauth2/authorize. The host is also used to build the "Workspaces Link" on the workspaces page (`https://<host>/workspace`).
-* NEXT_PUBLIC_AUTH_SERVICE: IdP in Fence, e.g. google
+* NEXT_PUBLIC_AUTH_SERVICE: The `idp` ID of the login provider in Fence, e.g. google. It must be one of the login options your Fence has enabled, and `https://<fence-host>/user/login` lists them in recent Fence versions. Use the value exactly as listed.
 * NEXT_PUBLIC_OIDC_CLIENT_ID: Fence client ID
-* NEXT_PUBLIC_OIDC_REDIRECT_URI: https://www.brh_domain.com/login/callback. Must match the Fence client and the backend `auth_redirect_uri`.
+* NEXT_PUBLIC_OIDC_REDIRECT_URI: https://www.brh_domain.com/login/callback. **No trailing slash.** It must match the Fence client's redirect URL and the backend `auth_redirect_uri` exactly.
 * NEXT_PUBLIC_API_GW_ENDPOINT: API Gateway Endpoint deployed in backend, **without a trailing slash** (e.g. https://b6ojr32w.execute-api.us-east-1.amazonaws.com/api)
 * NEXT_PUBLIC_API_KEY: An API key from the backend's usage plan (see the backend README, "Post Deployment")
 * NEXT_PUBLIC_ARBORIST_URI: https://fence.planx-pla.net/authz/mapping
@@ -130,3 +130,11 @@ npm run s3upload
 Before trusting a new build, check that `out/` contains `index.html`, `404.html`, `login.html`, `login/callback.html`, `admin.html` and `request-workspace.html`. A past minor Next.js upgrade silently stopped producing some of these files (see commit `0446770`), which breaks deep links and the Fence callback.
 
 Once the script completes execution, open your web browser and navigate to your `DomainName` (the value you used for the stack) to verify that the site deployed correctly.
+
+## Troubleshooting
+
+### After logging in: "The page /login/callback/ could not be found."
+The redirect URL has a trailing slash. Fence sends the browser back to exactly the redirect URL it was given, and the exported site only has `login/callback.html` and a route list that matches `/login/callback`. Use `https://<domain>/login/callback` with no trailing slash in all three places: the Fence client (`fence-create client-modify --client <NAME> --urls https://<domain>/login/callback`), the backend's `auth_redirect_uri` (then `cdk deploy`), and `NEXT_PUBLIC_OIDC_REDIRECT_URI` here (then rebuild and re-upload). See [Registering the Fence client](../docs/frontend/developer-frontend.md#registering-the-fence-client).
+
+### Fence rejects the login, or sends you to the wrong provider
+Check `NEXT_PUBLIC_AUTH_SERVICE`. It must be an `idp` ID that your Fence offers (see the env var list above), and the client must have been created with the `authorization_code` and `refresh_token` grant types.

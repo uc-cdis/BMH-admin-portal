@@ -35,8 +35,17 @@ Earlier versions of this guide started by deploying the OCC/DDI `AccountCreation
 
 ## Deployment order
 
-1. **Create the Fence client secret in Secrets Manager.** The secret value is JSON with the key `fence_client_secret`. Note its complete ARN, including the random suffix.
-2. **Register a Fence client** for the portal. The redirect URI is `https://<portal-domain>/login/callback`, which you only know once you have chosen the frontend domain. Plan the domain first.
+1. **Register a Fence client** for the portal. The full command and notes are in [Registering the Fence client](docs/frontend/developer-frontend.md#registering-the-fence-client). Two settings are easy to get wrong:
+   * The redirect URL is `https://<portal-domain>/login/callback` with **no trailing slash**. The exact same value goes in the Fence client, the backend's `auth_redirect_uri` and the frontend's `NEXT_PUBLIC_OIDC_REDIRECT_URI`. You only know it once you have chosen the frontend domain, so plan the domain first.
+   * Create the client with `--grant-types authorization_code refresh_token`. Do **not** use `client_credentials` for the portal's client. `fence-create client-modify` cannot change grant types afterwards, so a wrong client has to be deleted and created again.
+
+   Fence prints the client ID and secret once when the client is created, so save both.
+2. **Store the client secret in Secrets Manager.** The secret value is JSON with the key `fence_client_secret`. Note its complete ARN, including the random suffix.
+
+   ```bash
+   aws secretsmanager create-secret --name <secret-name> \
+     --secret-string '{"fence_client_secret":"<CLIENT_SECRET>"}'
+   ```
 3. **Configure and deploy the backend** following the [backend README](bmh_admin_portal_backend/README.md) (`cdk bootstrap` once, then `cdk deploy`).
 4. **Collect two values from the backend deploy** for the frontend:
    * The API Gateway URL, which is stored in SSM parameter `/bmh/workspaces-api/url`.

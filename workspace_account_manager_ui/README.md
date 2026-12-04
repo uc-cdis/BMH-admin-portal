@@ -12,7 +12,7 @@ Requirements: Node.js 24 (see `.nvmrc`) and npm. The build downloads Google Font
 npm ci
 ```
 
-Create a `.env` file in this directory. The full list of `NEXT_PUBLIC_*` variables, and which are required, is in [README_DEPLOYMENT.md](README_DEPLOYMENT.md#create-env). There is no `.env.example`, and `.env*` is gitignored. For local development, register `http://localhost:3000/login/callback` as an extra redirect URI on your Fence client and set `NEXT_PUBLIC_OIDC_REDIRECT_URI` to match.
+Create a `.env` file in this directory. The full list of `NEXT_PUBLIC_*` variables, and which are required, is in [README_DEPLOYMENT.md](README_DEPLOYMENT.md#create-env). There is no `.env.example`, and `.env*` is gitignored. For local development, add `http://localhost:3000/login/callback` as an extra redirect URL on your Fence client (no trailing slash, see [Registering the Fence client](../docs/frontend/developer-frontend.md#registering-the-fence-client)) and set `NEXT_PUBLIC_OIDC_REDIRECT_URI` to match.
 
 ```bash
 npm run dev     # dev server on http://localhost:3000
