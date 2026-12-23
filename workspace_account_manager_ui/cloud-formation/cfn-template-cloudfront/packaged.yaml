@@ -1,12 +1,6 @@
-
-# Copyright 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.
-#
-# Builders
-# Carlos Ramos: @carrams
-
 AWSTemplateFormatVersion: '2010-09-09'
-Description: CloudFront distribution for BRH admin Portal. The source is the S3 bucket with the
-  web files for the BRH admin portal.
+Description: CloudFront distribution for BRH. The source is the S3 bucket with
+  the web files for the BRH admin portal.
 Parameters:
   AcmCertificate:
     Type: String
@@ -14,53 +8,100 @@ Parameters:
   WebsiteBucketName:
     Description: Name of the bucket where the website files will live
     Type: String
-
   DomainName:
     Description: Primary domain name for the distribution. Example. mydomain.com
     Type: String
     Default: tls-endpoint.com
-
   AlternateDomainName:
     Description: 'Alternate domain name. Example: www.mydomain.com'
     Type: String
     Default: www.tls-endpoint.com
-
   DefaultTTL:
-    Description: The default time in seconds that objects stay in CloudFront caches
-      before CloudFront forwards another request to your custom origin. By default,
-      AWS CloudFormation specifies 86400 seconds (one day).
+    Description: The default time in seconds that objects stay in CloudFront
+      caches before CloudFront forwards another request to your custom origin.
+      By default, AWS CloudFormation specifies 86400 seconds (one day).
     Type: String
     Default: '0'
-
   MaxTTL:
-    Description: The maximum time in seconds that objects stay in CloudFront caches
-      before CloudFront forwards another request to your custom origin. By default,
-      AWS CloudFormation specifies 31536000 seconds (one year).
+    Description: The maximum time in seconds that objects stay in CloudFront
+      caches before CloudFront forwards another request to your custom origin.
+      By default, AWS CloudFormation specifies 31536000 seconds (one year).
     Type: String
     Default: '0'
-
   MinTTL:
-    Description: The minimum amount of time that you want objects to stay in the cache
-      before CloudFront queries your origin to see whether the object has been updated.
+    Description: The minimum amount of time that you want objects to stay in the
+      cache before CloudFront queries your origin to see whether the object has
+      been updated.
     Type: String
     Default: '0'
-
   PriceClass:
-    Description: The price class that corresponds with the maximum price that you
-      want to pay for CloudFront service. If you specify PriceClass_All, CloudFront
-      responds to requests for your objects from all CloudFront edge locations.
+    Description: The price class that corresponds with the maximum price that
+      you want to pay for CloudFront service. If you specify PriceClass_All,
+      CloudFront responds to requests for your objects from all CloudFront edge
+      locations.
     Type: String
     Default: PriceClass_All
     AllowedValues:
     - PriceClass_All
     - PriceClass_100
     - PriceClass_200
-
   DnsTTL:
     Description: Route53 Record Set TTL
     Type: Number
     Default: 600
-
+  WebAclArn:
+    Description: Optional ARN of an existing AWS WAFv2 web ACL to attach to the
+      distribution. It must be a CLOUDFRONT-scope web ACL (an ARN containing
+      ":global/webacl/", created in us-east-1) in this account. A REGIONAL web
+      ACL, such as the gen3-terraform commons "waf_arn" output, cannot be
+      attached to CloudFront. Leave empty to have this stack create a web ACL
+      (stack must then be deployed in us-east-1).
+    Type: String
+    Default: ''
+    AllowedPattern:
+      ^$|^arn:aws:wafv2:us-east-1:[0-9]{12}:global/webacl/[A-Za-z0-9_-]+/[a-f0-9-]+$
+    ConstraintDescription: Must be empty or a CLOUDFRONT-scope WAFv2 web ACL ARN
+      in us-east-1
+      (arn:aws:wafv2:us-east-1:<account>:global/webacl/<name>/<id>).
+  WafRuleAction:
+    Description: Only used when this stack creates the web ACL (WebAclArn is
+      empty). Block enforces the rules; Count only records matches (use while
+      tuning, then switch to Block).
+    Type: String
+    Default: Block
+    AllowedValues:
+    - Block
+    - Count
+  WafRateLimit:
+    Description: Only used when this stack creates the web ACL (WebAclArn is
+      empty). Maximum requests from a single IP address within a 5 minute window
+      before the rate-based rule triggers.
+    Type: Number
+    Default: 2000
+    MinValue: 100
+Rules:
+  CreatedWebAclRequiresUsEast1:
+    RuleCondition:
+      Fn::Equals:
+      - Ref: WebAclArn
+      - ''
+    Assertions:
+    - Assert:
+        Fn::Equals:
+        - Ref: AWS::Region
+        - us-east-1
+      AssertDescription: This stack creates a CLOUDFRONT-scope WAF web ACL,
+        which must be created in us-east-1. Deploy the stack in us-east-1, or
+        pass an existing CLOUDFRONT-scope web ACL ARN in WebAclArn.
+Conditions:
+  CreateWebAcl:
+    Fn::Equals:
+    - Ref: WebAclArn
+    - ''
+  WafRuleActionIsBlock:
+    Fn::Equals:
+    - Ref: WafRuleAction
+    - Block
 Resources:
   S3WebsiteBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -74,37 +115,119 @@ Resources:
           Effect: Allow
           Principal:
             AWS:
-              Fn::Sub: arn:aws:iam::cloudfront:user/CloudFront Origin Access Identity
-                ${CloudFrontOAI}
+              Fn::Sub: arn:aws:iam::cloudfront:user/CloudFront Origin Access
+                Identity ${CloudFrontOAI}
           Action: s3:GetObject
           Resource:
-
-  #CLOUDFRONT ORIGIN ACCESS IDENTITY
             Fn::Sub: arn:aws:s3:::${WebsiteBucketName}/*
   CloudFrontOAI:
     Type: AWS::CloudFront::CloudFrontOriginAccessIdentity
     Properties:
       CloudFrontOriginAccessIdentityConfig:
-        Comment: CloudFront OAI for BRH admin Portal Domain
-
-  # CLOUDFRONT DISTRIBUTION
+        Comment: CloudFront OAI for BRH Domain
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Condition: CreateWebAcl
+    Properties:
+      Name:
+        Fn::Sub: ${AWS::StackName}-cloudfront-waf
+      Description: WAF for the BRH admin portal CloudFront distribution.
+      Scope: CLOUDFRONT
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: true
+        SampledRequestsEnabled: true
+        MetricName:
+          Fn::Sub: ${AWS::StackName}-WebAclMetrics
+      Rules:
+      - Name: AWS-AWSManagedRulesAmazonIpReputationList
+        Priority: 0
+        OverrideAction:
+          Fn::If:
+          - WafRuleActionIsBlock
+          - None: {}
+          - Count: {}
+        Statement:
+          ManagedRuleGroupStatement:
+            VendorName: AWS
+            Name: AWSManagedRulesAmazonIpReputationList
+        VisibilityConfig:
+          CloudWatchMetricsEnabled: true
+          SampledRequestsEnabled: true
+          MetricName: AWS-AWSManagedRulesAmazonIpReputationList
+      - Name: AWS-AWSManagedRulesCommonRuleSet
+        Priority: 1
+        OverrideAction:
+          Fn::If:
+          - WafRuleActionIsBlock
+          - None: {}
+          - Count: {}
+        Statement:
+          ManagedRuleGroupStatement:
+            VendorName: AWS
+            Name: AWSManagedRulesCommonRuleSet
+        VisibilityConfig:
+          CloudWatchMetricsEnabled: true
+          SampledRequestsEnabled: true
+          MetricName: AWS-AWSManagedRulesCommonRuleSet
+      - Name: AWS-AWSManagedRulesKnownBadInputsRuleSet
+        Priority: 2
+        OverrideAction:
+          Fn::If:
+          - WafRuleActionIsBlock
+          - None: {}
+          - Count: {}
+        Statement:
+          ManagedRuleGroupStatement:
+            VendorName: AWS
+            Name: AWSManagedRulesKnownBadInputsRuleSet
+        VisibilityConfig:
+          CloudWatchMetricsEnabled: true
+          SampledRequestsEnabled: true
+          MetricName: AWS-AWSManagedRulesKnownBadInputsRuleSet
+      - Name: RateLimitPerIp
+        Priority: 3
+        Action:
+          Fn::If:
+          - WafRuleActionIsBlock
+          - Block: {}
+          - Count: {}
+        Statement:
+          RateBasedStatement:
+            Limit:
+              Ref: WafRateLimit
+            AggregateKeyType: IP
+        VisibilityConfig:
+          CloudWatchMetricsEnabled: true
+          SampledRequestsEnabled: true
+          MetricName: RateLimitPerIp
   CloudFrontDistribution:
     Type: AWS::CloudFront::Distribution
     DependsOn: CloudFrontOAI
     Properties:
       DistributionConfig:
-        #Important: these error codes enable the React router to respond with the index page in case the user refreshes
-        #the browser. As long as the index page is returned, routing will occur in the browser.
+        WebACLId:
+          Fn::If:
+          - CreateWebAcl
+          - Fn::GetAtt:
+            - WebAcl
+            - Arn
+          - Ref: WebAclArn
         CustomErrorResponses:
         - ErrorCode: 400
           ResponsePagePath: /index.html
           ResponseCode: 400
           ErrorCachingMinTTL: 10
         - ErrorCode: 403
-          ResponsePagePath: /index.html
-          ResponseCode: 403
+          ResponsePagePath: /404.html
+          ResponseCode: 200
           ErrorCachingMinTTL: 10
-        Comment: Cloudfront Distribution for BRH admin Portal
+        - ErrorCode: 404
+          ResponsePagePath: /404.html
+          ResponseCode: 200
+          ErrorCachingMinTTL: 10
+        Comment: Cloudfront Distribution for BRH
         Origins:
         - DomainName:
             Fn::Sub: ${WebsiteBucketName}.s3.amazonaws.com
@@ -149,3 +272,14 @@ Resources:
           SslSupportMethod: sni-only
           MinimumProtocolVersion: TLSv1.1_2016
         IPV6Enabled: true
+Outputs:
+  WebAclArn:
+    Description: ARN of the WAF web ACL protecting the distribution (the one
+      created by this stack, or the one passed in).
+    Value:
+      Fn::If:
+      - CreateWebAcl
+      - Fn::GetAtt:
+        - WebAcl
+        - Arn
+      - Ref: WebAclArn
