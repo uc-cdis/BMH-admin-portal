@@ -800,3 +800,43 @@ def test_workspaces_set_total_usage_db_error():
                 workspaces_api_resource_handler._workspaces_set_total_usage(
                     body, path_params, api_key
                 )
+
+
+def test_create_response_cors_uses_configured_origin():
+    origin = "https://portal.example.com"
+    with mock.patch.dict(os.environ, {"allowed_origin": origin}):
+        response = workspaces_api_resource_handler.create_response(
+            status_code=200, body={"message": "ok"}
+        )
+
+    assert response["statusCode"] == 200
+    assert response["headers"]["Access-Control-Allow-Origin"] == origin
+    assert response["headers"]["Access-Control-Allow-Origin"] != "*"
+
+
+@pytest.mark.parametrize("env_value", [None, ""])
+def test_create_response_cors_fails_closed_without_origin(env_value):
+    env = {k: v for k, v in os.environ.items() if k != "allowed_origin"}
+    if env_value is not None:
+        env["allowed_origin"] = env_value
+
+    with mock.patch.dict(os.environ, env, clear=True):
+        response = workspaces_api_resource_handler.create_response(
+            status_code=400, body={"message": "bad"}
+        )
+
+    # No wildcard fallback: the header is omitted so browsers block cross-origin reads.
+    assert response["statusCode"] == 400
+    assert "Access-Control-Allow-Origin" not in response["headers"]
+
+
+def test_create_response_origin_does_not_leak_between_calls():
+    # create_response defaults headers to a fresh dict per call, so an origin set for
+    # one response never leaks into a later one.
+    with mock.patch.dict(os.environ, {"allowed_origin": "https://portal.example.com"}):
+        workspaces_api_resource_handler.create_response()
+
+    env = {k: v for k, v in os.environ.items() if k != "allowed_origin"}
+    with mock.patch.dict(os.environ, env, clear=True):
+        response = workspaces_api_resource_handler.create_response()
+    assert "Access-Control-Allow-Origin" not in response["headers"]

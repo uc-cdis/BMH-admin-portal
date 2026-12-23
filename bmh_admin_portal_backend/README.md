@@ -24,7 +24,7 @@ region and account).
 
 1. Configure the deployment. Copy `bmh_admin_portal_backend/bmh_admin_portal_backend/bmh_admin_portal_config_TEMPLATE.py` to `bmh_admin_portal_backend/bmh_admin_portal_backend/bmh_admin_portal_config.py`.
    * cross_account_role_name - Name of the role to be used when provisioning BRH workspaces in target account.
-   * auth_redirect_uri - Callback URL for Auth server (Fence)
+   * auth_redirect_uri - Callback URL for Auth server (Fence). This must be the portal's own `https://<portal-domain>/login/callback` (no trailing slash). Its scheme and host also become the only origin the API allows via CORS (`Access-Control-Allow-Origin`), so it must match the domain users browse the portal on. `cdk synth` fails if it is empty or not an http(s) URL.
    * auth_client_id - Client Id provided from Auth provider (Fence)
    * allowed_client_id_audience - A `|` seperated string of client_ids of valid API audience.
    * auth_oidc_uri - base url for communicating with auth provider (i.e. https://fence.url/user)

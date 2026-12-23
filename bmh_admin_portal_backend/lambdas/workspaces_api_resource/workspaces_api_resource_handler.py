@@ -50,6 +50,8 @@ def handler(event, context):
         dynamodb_table_param_name: The SSM Parameter name which stores the dynamodb table name.
         api_usage_id_param_name: The SSM Parameter name which stores the Usage Plan ID to create
             API Keys.
+        allowed_origin: The single browser origin (scheme://host[:port]) sent back in
+            Access-Control-Allow-Origin. Derived from auth_redirect_uri by the CDK stack.
     """
 
     logger.info(json.dumps(event))
@@ -142,9 +144,17 @@ def create_response(status_code=200, body=None, headers=None):
     if headers is None:
         headers = {}
 
-    ## TODO: This is fine for development, but should be changed to Domain
-    ## used for the front end application.
-    headers["Access-Control-Allow-Origin"] = "*"
+    # Only the portal's own origin may read these responses. It is set by the CDK
+    # stack (derived from auth_redirect_uri). If it is missing we fail closed by
+    # omitting the header, so browsers block cross-origin reads, rather than
+    # falling back to a wildcard.
+    allowed_origin = os.environ.get("allowed_origin")
+    if allowed_origin:
+        headers["Access-Control-Allow-Origin"] = allowed_origin
+    else:
+        logger.warning(
+            "allowed_origin is not set; omitting Access-Control-Allow-Origin header"
+        )
 
     retval = {
         "statusCode": status_code,

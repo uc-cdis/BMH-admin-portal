@@ -20,6 +20,7 @@ from aws_cdk.aws_lambda_python_alpha import PythonFunction
 
 from .bmh_admin_portal_config import BMHAdminPortalBackendConfig
 from .brh_provisioning.base_workflow import ProvisioningWorkflow
+from .cors_origin import origin_from_redirect_uri
 
 
 class BmhAdminPortalBackendStack(Stack):
@@ -27,6 +28,11 @@ class BmhAdminPortalBackendStack(Stack):
         super().__init__(scope, construct_id, **kwargs)
 
         config = BMHAdminPortalBackendConfig.get_config()
+
+        # The only browser origin allowed to call this API is the portal itself, which
+        # is the origin of its own OIDC callback URL. Raises if auth_redirect_uri is
+        # unset or invalid, so we never deploy with a wildcard.
+        allowed_origin = origin_from_redirect_uri(config["auth_redirect_uri"])
 
         # Create the dynamodb table and store the name in SystemsManager
         # as a Parameter.
@@ -83,9 +89,7 @@ class BmhAdminPortalBackendStack(Stack):
                 access_log_destination=apigateway.LogGroupLogDestination(log_group),
                 stage_name="api",
             ),
-            default_cors_preflight_options={
-                "allow_origins": apigateway.Cors.ALL_ORIGINS
-            },
+            default_cors_preflight_options={"allow_origins": [allowed_origin]},
         )
 
         # Store the API URL in SSM parameter store
@@ -123,7 +127,8 @@ class BmhAdminPortalBackendStack(Stack):
             "gateway-response-401",
             rest_api=api,
             type=apigateway.ResponseType.UNAUTHORIZED,
-            response_headers={"Access-Control-Allow-Origin": "'*'"},
+            # GatewayResponse header values must be wrapped in single quotes.
+            response_headers={"Access-Control-Allow-Origin": f"'{allowed_origin}'"},
         )
         #####################################################################################
 
@@ -245,6 +250,7 @@ class BmhAdminPortalBackendStack(Stack):
                 "state_machine_arn": step_fn_workflow.state_machine_arn,
                 "total_usage_trigger_lambda_arn": total_usage_trigger_lambda.function_arn,
                 "auth_redirect_uri": config["auth_redirect_uri"],
+                "allowed_origin": allowed_origin,
                 "auth_client_id": config["auth_client_id"],
                 "auth_client_secret_name": config["auth_client_secret_name"],
                 "auth_oidc_uri": config["auth_oidc_uri"],
