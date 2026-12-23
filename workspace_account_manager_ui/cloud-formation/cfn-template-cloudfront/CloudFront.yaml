@@ -54,6 +54,51 @@ Parameters:
     Type: Number
     Default: 600
 
+  WebAclArn:
+    Description: >-
+      Optional ARN of an existing AWS WAFv2 web ACL to attach to the distribution. It must be a
+      CLOUDFRONT-scope web ACL (an ARN containing ":global/webacl/", created in us-east-1) in this
+      account. A REGIONAL web ACL, such as the gen3-terraform commons "waf_arn" output, cannot be
+      attached to CloudFront. Leave empty to have this stack create a web ACL (stack must then be
+      deployed in us-east-1).
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:aws:wafv2:us-east-1:[0-9]{12}:global/webacl/[A-Za-z0-9_-]+/[a-f0-9-]+$'
+    ConstraintDescription: Must be empty or a CLOUDFRONT-scope WAFv2 web ACL ARN in us-east-1 (arn:aws:wafv2:us-east-1:<account>:global/webacl/<name>/<id>).
+
+  WafRuleAction:
+    Description: >-
+      Only used when this stack creates the web ACL (WebAclArn is empty). Block enforces the rules;
+      Count only records matches (use while tuning, then switch to Block).
+    Type: String
+    Default: "Block"
+    AllowedValues:
+      - Block
+      - Count
+
+  WafRateLimit:
+    Description: >-
+      Only used when this stack creates the web ACL (WebAclArn is empty). Maximum requests from a
+      single IP address within a 5 minute window before the rate-based rule triggers.
+    Type: Number
+    Default: 2000
+    MinValue: 100
+
+Rules:
+  # A CLOUDFRONT-scope web ACL can only be created in us-east-1. Fail fast with a clear message
+  # instead of partway through stack creation. Skipped when an existing web ACL ARN is supplied.
+  CreatedWebAclRequiresUsEast1:
+    RuleCondition: !Equals [!Ref WebAclArn, ""]
+    Assertions:
+      - Assert: !Equals [!Ref "AWS::Region", "us-east-1"]
+        AssertDescription: >-
+          This stack creates a CLOUDFRONT-scope WAF web ACL, which must be created in us-east-1.
+          Deploy the stack in us-east-1, or pass an existing CLOUDFRONT-scope web ACL ARN in WebAclArn.
+
+Conditions:
+  CreateWebAcl: !Equals [!Ref WebAclArn, ""]
+  WafRuleActionIsBlock: !Equals [!Ref WafRuleAction, "Block"]
+
 Resources:
   # #ROUTE 53 HOSTED ZONE
   # Route53HostedZone:
@@ -130,12 +175,77 @@ Resources:
       CloudFrontOriginAccessIdentityConfig:
         Comment: "CloudFront OAI for BRH Domain"
 
+  # WAF WEB ACL (only created when no WebAclArn is supplied)
+  # CLOUDFRONT scope web ACLs must live in us-east-1 (enforced by the Rules section above).
+  # Rule set is scoped to a static S3-backed site: IP reputation, common web exploits, known bad
+  # inputs and a per-IP rate limit. The PHP/WordPress/Linux/bot groups used for the gen3 commons
+  # ALB WAF are intentionally not included.
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Condition: CreateWebAcl
+    Properties:
+      Name: !Sub "${AWS::StackName}-cloudfront-waf"
+      Description: "WAF for the BRH admin portal CloudFront distribution."
+      Scope: CLOUDFRONT
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        CloudWatchMetricsEnabled: true
+        SampledRequestsEnabled: true
+        MetricName: !Sub "${AWS::StackName}-WebAclMetrics"
+      Rules:
+        - Name: AWS-AWSManagedRulesAmazonIpReputationList
+          Priority: 0
+          OverrideAction: !If [WafRuleActionIsBlock, {None: {}}, {Count: {}}]
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesAmazonIpReputationList
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: AWS-AWSManagedRulesAmazonIpReputationList
+        - Name: AWS-AWSManagedRulesCommonRuleSet
+          Priority: 1
+          OverrideAction: !If [WafRuleActionIsBlock, {None: {}}, {Count: {}}]
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: AWS-AWSManagedRulesCommonRuleSet
+        - Name: AWS-AWSManagedRulesKnownBadInputsRuleSet
+          Priority: 2
+          OverrideAction: !If [WafRuleActionIsBlock, {None: {}}, {Count: {}}]
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesKnownBadInputsRuleSet
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: AWS-AWSManagedRulesKnownBadInputsRuleSet
+        - Name: RateLimitPerIp
+          Priority: 3
+          Action: !If [WafRuleActionIsBlock, {Block: {}}, {Count: {}}]
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref WafRateLimit
+              AggregateKeyType: IP
+          VisibilityConfig:
+            CloudWatchMetricsEnabled: true
+            SampledRequestsEnabled: true
+            MetricName: RateLimitPerIp
+
   # CLOUDFRONT DISTRIBUTION
   CloudFrontDistribution:
     Type: "AWS::CloudFront::Distribution"
     DependsOn: CloudFrontOAI
     Properties:
       DistributionConfig:
+        WebACLId: !If [CreateWebAcl, !GetAtt WebAcl.Arn, !Ref WebAclArn]
         #Important: these error codes enable the React router to respond with the index page in case the user refreshes
         #the browser. As long as the index page is returned, routing will occur in the browser.
         CustomErrorResponses:
@@ -187,3 +297,8 @@ Resources:
           SslSupportMethod: "sni-only"
           MinimumProtocolVersion: "TLSv1.1_2016"
         IPV6Enabled: True
+
+Outputs:
+  WebAclArn:
+    Description: ARN of the WAF web ACL protecting the distribution (the one created by this stack, or the one passed in).
+    Value: !If [CreateWebAcl, !GetAtt WebAcl.Arn, !Ref WebAclArn]

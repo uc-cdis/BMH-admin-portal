@@ -42,16 +42,22 @@ Fill out the Deployment bucket and Parameters section of the script (note, these
 #Deployment bucket
 DeploymentBucket="cfn-deployments-carrams"
 
+#Region (must be us-east-1 unless WebAclArn is set, see "WAF" below)
+Region="us-east-1"
+
 #Parameters
 WebsiteBucketName="bmh-admin-portal-bucket"
 DomainName="bmh-admin-portal.com"
 AlternateDomainName="gen3.bmh-admin-portal.com"
-Compress="false"
 DefaultTTL="0"
 MaxTTL="0"
 MinTTL="0"
 PriceClass="PriceClass_All"
-TTL=600
+
+#WAF (optional, see "WAF" below)
+WebAclArn=""
+WafRuleAction="Block"
+WafRateLimit="2000"
 ```
 
 Once you have filled out th appropriate values, run the shell script:
@@ -61,6 +67,25 @@ sh cfn-deploy.sh
 ```
 
 Once the deployment is complete, use your AWS console to verify that the CloudFront distribution has been created, the dns records have been created in Route 53, and the S3 bucket to host the web files has been created and given the correct resource policy.
+
+### WAF
+
+The CloudFront distribution is protected by an AWS WAF (WAFv2) web ACL. The template either creates one or uses one you supply:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `WebAclArn` | empty | Empty: the stack creates a web ACL. Set: the stack attaches that existing web ACL and creates nothing. |
+| `WafRuleAction` | `Block` | Only used when the stack creates the web ACL. `Block` enforces the rules; `Count` only records matches. |
+| `WafRateLimit` | `2000` | Only used when the stack creates the web ACL. Max requests per 5 minutes from a single IP (minimum `100`). |
+
+The web ACL the stack creates is named `<stack name>-cloudfront-waf` and contains the AWS managed IP reputation, common rule set and known-bad-inputs rule groups, plus a per-IP rate limit. Its ARN is available as the `WebAclArn` stack output.
+
+Things to know:
+
+* **Scope and region.** CloudFront can only use a `CLOUDFRONT`-scope web ACL, and those only exist in `us-east-1`. When the stack creates the web ACL it must be deployed in `us-east-1`; the template fails early with a message otherwise. If your stack lives in another region, pass an existing `WebAclArn` instead.
+* **`WebAclArn` format.** It must look like `arn:aws:wafv2:us-east-1:<account>:global/webacl/<name>/<id>` and be in the same AWS account as the distribution. Any other value (for example a regional web ACL ARN) is rejected at deploy time.
+* **The gen3 commons WAF cannot be reused here.** The `waf_arn` output of gen3-terraform's `aws/commons` module is a `REGIONAL` web ACL (it protects the cluster load balancer), so it has a `regional/webacl/...` ARN that CloudFront cannot use and the `WebAclArn` parameter rejects. To share one rule set across both, create a separate `CLOUDFRONT`-scope web ACL in `us-east-1` in the same account and pass its ARN.
+* **Rolling out.** When first enabling the web ACL on a live site, deploy with `WafRuleAction="Count"`, review the sampled requests and CloudWatch metrics for the web ACL for a while, then redeploy with `WafRuleAction="Block"`.
 
 ## Preparing the React app static files for deployment
 
