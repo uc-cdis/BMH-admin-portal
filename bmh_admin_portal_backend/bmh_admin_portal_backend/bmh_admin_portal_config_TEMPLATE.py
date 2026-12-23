@@ -28,6 +28,9 @@ class BMHAdminPortalBackendConfig:
             # the BRH applicaiton is deployed into.
             "cross_account_role_name": "",
             ## This should be removed before checking in
+            # The portal's own callback URL (e.g. https://portal.example.com/login/callback,
+            # no trailing slash). Its scheme+host(+port) is also the only origin the API
+            # allows via CORS, so it must be the URL users actually browse the portal on.
             "auth_redirect_uri": "",
             "auth_client_id": "",
             "allowed_client_id_audience": "",  # a list of allowed client_ids seperated by a `|`
